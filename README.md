@@ -1,4 +1,4 @@
-# Stillridge
+# Stillridge https://stillridge.rahulsingh936805.workers.dev/
 
 A slow-paced 4×4 exploration game. Drive across a seeded 8.192 × 8.192 km landscape, discover landmarks, and keep a field journal. Progress stays in the current browser.
 
