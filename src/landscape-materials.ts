@@ -38,7 +38,7 @@ function positionShader(shader: {vertexShader:string,fragmentShader:string,unifo
       float haze=1.-exp(-density*density*distanceToGround*distanceToGround);
       float edgeDistance=max(abs(cameraPosition.x-landPosition.x),abs(cameraPosition.z-landPosition.z));
       float horizon=smoothstep(horizonRange*.67,horizonRange,edgeDistance);
-      float dissolve=smoothstep(horizonRange*.83,horizonRange,edgeDistance);
+      float dissolve=smoothstep(horizonRange*.94,horizonRange,edgeDistance);
       float horizonDither=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
       if(horizonDither<dissolve)discard;
       gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,max(haze,horizon));
@@ -83,11 +83,11 @@ const grainMap=terrainGrain()
 export const ground = new T.MeshLambertMaterial({vertexColors:true})
 ground.onBeforeCompile = shader => {
   positionShader(shader)
-  shader.vertexShader='attribute vec3 surfaceBlend;\nattribute vec2 spurDistance;\nvarying vec3 biomeBlend;\nvarying vec2 roadBlend;\n'+shader.vertexShader.replace(
+  shader.vertexShader='attribute vec4 surfaceBlend;\nattribute vec3 spurDistance;\nvarying vec4 biomeBlend;\nvarying vec3 roadBlend;\n'+shader.vertexShader.replace(
     '#include <begin_vertex>', '#include <begin_vertex>\nbiomeBlend=surfaceBlend;\nroadBlend=spurDistance;',
   )
   shader.uniforms.grainMap={value:grainMap}
-  shader.fragmentShader='uniform sampler2D grainMap;\nvarying vec3 biomeBlend;\nvarying vec2 roadBlend;\n'+shader.fragmentShader
+  shader.fragmentShader='uniform sampler2D grainMap;\nvarying vec4 biomeBlend;\nvarying vec3 roadBlend;\n'+shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
     #include <color_fragment>
     vec2 p = landPosition.xz;
@@ -132,21 +132,28 @@ ground.onBeforeCompile = shader => {
     diffuseColor.rgb*=1.+meadow*((fibers-.5)*.18*distanceFade+(softWind-.5)*.23);
     float dryMeadow = smoothstep(.34,.72,softWind*.72+mottled*.28);
     vec3 straw = mix(vec3(.36,.205,.060),vec3(.61,.421,.139),.46*details.b+.54*softWind);
-    diffuseColor.rgb=mix(diffuseColor.rgb,straw,meadow*(.67+dryMeadow*.26));
+    vec3 meadowTint=mix(vec3(.228,.278,.093)*(.84+softWind*.32),straw,.24+.76*biomeBlend.w);
+    diffuseColor.rgb=mix(diffuseColor.rgb,meadowTint,meadow*(.74+dryMeadow*.17));
     diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.76,1.08,.72),meadow*groundMoss*.11);
     float roots = smoothstep(.38,.75,landscapeNoise(p*.94));
     diffuseColor.rgb *= 1. - meadow*.15*roots*distanceFade;
-    float layers=sin(landPosition.y*4.8+p.x*.24+details.b*1.8);
-    float rock=roadBlend.y*(1.-smoothstep(.10,.85,secondary)*.70);
-    vec3 slate=mix(vec3(.24,.234,.213),vec3(.41,.395,.355),details.r);
-    slate *= 1.+layers*.095+(grit*.31+grain)*distanceFade;
-    diffuseColor.rgb=mix(diffuseColor.rgb,slate,rock*.61);
+    float layers=sin(landPosition.y*.94+p.x*.076+p.y*.034+softWind*4.);
+    float rock=max(roadBlend.y,roadBlend.z)*groundCover;
+    vec3 slate=mix(vec3(.19,.208,.225),vec3(.39,.367,.324),softWind*.67+details.r*.33);
+    slate *= 1.+layers*.075+(grit*.31+grain)*distanceFade;
+    diffuseColor.rgb=mix(diffuseColor.rgb,slate,rock*.66);
   
   `)
 }
 
 const clock = {value:0}
 const waterDaylight={value:1}
+const waterZenith={value:new T.Color('#cfe3ee')}
+const waterHorizon={value:new T.Color('#f2e8e6')}
+export function updateWaterSky(zenith:T.Color,horizon:T.Color){
+  waterZenith.value.copy(zenith)
+  waterHorizon.value.copy(horizon)
+}
 const grassReach={value:58}
 const grassWind={value:1}
 const grassHeight={value:1}
@@ -208,10 +215,12 @@ water.onBeforeCompile = shader => {
   positionShader(shader)
   shader.uniforms.waterClock = clock
   shader.uniforms.waterDaylight = waterDaylight
+  shader.uniforms.waterZenith = waterZenith
+  shader.uniforms.waterHorizon = waterHorizon
   shader.vertexShader='attribute float bankDepth;\nvarying float shoreDepth;\n'+shader.vertexShader.replace(
     '#include <begin_vertex>','#include <begin_vertex>\nshoreDepth=bankDepth;',
   )
-  shader.fragmentShader = 'uniform float waterClock, waterDaylight;\nvarying float shoreDepth;\n' + shader.fragmentShader
+  shader.fragmentShader = 'uniform float waterClock, waterDaylight;\nuniform vec3 waterZenith,waterHorizon;\nvarying float shoreDepth;\n' + shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
     #include <normal_fragment_begin>
     vec2 p = landPosition.xz;
@@ -219,20 +228,26 @@ water.onBeforeCompile = shader => {
     float waveA = dot(p,vec2(1.04,.53)) + waterClock*1.3 + breezy*2.6;
     float waveB = dot(p,vec2(-1.7,1.48)) - waterClock*1.86 + breezy*1.2;
     float waveC = dot(p,vec2(3.8,2.1)) + waterClock*2.2;
-    vec3 ripple = normalize(vec3(cos(waveA)*.039+cos(waveB)*.027,1.,sin(waveA)*.037+cos(waveC)*.025));
+    float openWater=smoothstep(.02,.92,shoreDepth);
+    float chop=mix(.42,1.,openWater)*mix(.68,1.2,breezy);
+    vec3 ripple = normalize(vec3((cos(waveA)*.039+cos(waveB)*.027)*chop,1.,(sin(waveA)*.037+cos(waveC)*.025)*chop));
     normal = normalize(mat3(viewMatrix)*ripple);
     float facing = clamp(dot(normal,normalize(vViewPosition)),0.,1.);
     float reflection = pow(1.-facing,3.);
+    vec3 reflectedRay=reflect(-normalize(vViewPosition),normal);
+    float reflectedHeight=dot(reflectedRay,mat3(viewMatrix)*vec3(0.,1.,0.));
+    vec3 reflectedSky=mix(waterHorizon,waterZenith,smoothstep(0.,.44,reflectedHeight));
     float breeze = landscapeNoise(p*.16+waterClock*.045);
     diffuseColor.rgb *= .62 + breeze*.29;
-    diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.15,.23,.37),vec3(.36,.64,.69),waterDaylight),reflection*.72);
+    diffuseColor.rgb = mix(diffuseColor.rgb,reflectedSky*vec3(.46,.64,.70),reflection*.70);
     float shallows=1.-smoothstep(.10,1.06,shoreDepth);
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.37,.48,.32),shallows*.39);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.46,.37),shallows*.43);
     float ribbon=1.-smoothstep(.035,.14,abs(shoreDepth-.09-.042*sin(waveA)));
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.65,.74,.58),ribbon*(.16+.24*breeze));
+    float brokenEdge=smoothstep(.28,.69,landscapeNoise(p*.92+waterClock*.09));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.65,.74,.58),ribbon*brokenEdge*.45);
     float glints=pow(max(0.,sin(waveC+sin(waveB)*.83)),11.)*pow(breeze,2.);
     diffuseColor.rgb += glints*.065*waterDaylight;
-    diffuseColor.a = mix(.56,.91,reflection*.82+(1.-shallows)*.18);
+    diffuseColor.a = mix(.52,.91,reflection*.82+openWater*.18)*smoothstep(-.02,.13,shoreDepth);
   `)
 }
 

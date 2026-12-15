@@ -1,8 +1,9 @@
 import * as T from 'three'
+import {updateWaterSky} from './landscape-materials'
 type LightKey={time:number; top:string; horizon:string; key:string; fill:string; fog:string; sun:number; ambient:number; exposure:number; density:number}
 const lightKeys:LightKey[]=[
   {time:1,top:'#202e49',horizon:'#526382',key:'#cedce7',fill:'#65799a',fog:'#546582',sun:.29,ambient:.88,exposure:1.09,density:.00102},
-  {time:6.45,top:'#9b8bd9',horizon:'#d9b8e8',key:'#f4d8a9',fill:'#9184b4',fog:'#b5a1ca',sun:1.73,ambient:1.18,exposure:1.02,density:.00099},
+  {time:6.45,top:'#a7a1db',horizon:'#edcbdc',key:'#f4d8a9',fill:'#ababd0',fog:'#b5a1ca',sun:1.73,ambient:1.53,exposure:1.06,density:.00099},
   {time:12,top:'#cfe3ee',horizon:'#f2e8e6',key:'#f3e4c7',fill:'#8ba7c4',fog:'#c4b4cc',sun:2.85,ambient:1.88,exposure:1.03,density:.00069},
   {time:16.55,top:'#f6d8b8',horizon:'#ffb894',key:'#f2c184',fill:'#788ca9',fog:'#d29faf',sun:2.56,ambient:1.58,exposure:1.07,density:.00087},
   {time:18.15,top:'#9c668a',horizon:'#eda287',key:'#dda088',fill:'#777a9b',fog:'#a975a0',sun:.78,ambient:1.19,exposure:1.11,density:.00105},
@@ -87,14 +88,15 @@ export class Lighting{
         float north=pow(max(-d.z,0.),1.8);
         float skyline=.046 + ridge(a,4.3,2.2)*(.174+north*.112);
         float farEdge=(1.-smoothstep(skyline-.001,skyline+.002,d.y));
-        float facet=cloudNoise(vec2(a*80.+d.y*82.,d.y*25.+5.));
-        float ravine=cloudNoise(vec2(a*114.-d.y*134.,d.y*36.+1.));
+        float warp=cloudNoise(vec2(a*24.,d.y*28.));
+        float facet=cloudNoise(vec2(a*68.+d.y*46.+warp*3.5,d.y*32.+5.));
+        float ravine=cloudNoise(vec2(a*98.-d.y*84.+warp*4.,d.y*49.+1.));
         float alpine=smoothstep(.140,.238,d.y+facet*.053-ravine*.034);
         vec3 distant=mix(vec3(.23,.36,.45),vec3(.51,.34,.47),golden*.77);
         vec3 snow=mix(vec3(.74,.81,.78),vec3(.91,.75,.67),golden*.72);
         distant=mix(distant,snow,alpine*.64);
         distant=mix(distant,vec3(.067,.115,.178),night);
-        distant*=.78+facet*.23+ravine*.19;
+        distant*=.86+facet*.16+ravine*.12;
         float mist=1.-smoothstep(.035,skyline+.006,d.y);
         c=mix(c,mix(distant,horizon,mist*.56),farEdge*.94);
         float ridgeLine=.030+ridge(a+.62,3.7,16.4)*(.088+north*.089);
@@ -146,6 +148,7 @@ export class Lighting{
     this.sky.position.copy(view)
     u.zenith.value.copy(a.top).lerp(b.top,blend)
     u.horizon.value.copy(a.horizon).lerp(b.horizon,blend)
+    updateWaterSky(u.zenith.value,u.horizon.value)
     u.sunDir.value.copy(direction)
     u.glow.value=day;u.night.value=1-day;u.golden.value=golden
     u.cloudCover.value=t.clouds;u.sunGlow.value=t.sunGlow;u.moonGlow.value=t.moonGlow

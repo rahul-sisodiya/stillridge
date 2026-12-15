@@ -158,10 +158,10 @@ async function start(){
     ] as const) atmosphere.add(lighting.tuning,key,min,max,step).name(label)
     const compositions=view.addFolder('Reference views')
     const frames=[
-      {name:'Lavender lake morning',x:264,z:-399,lift:3.4,toX:365,toZ:-410,time:6.45},
+      {name:'Lavender lake morning',x:237,z:-360,lift:3.7,toX:349,toZ:-378,time:6.45},
       {name:'Peach hillside',x:-13,z:32,lift:4.1,toX:-15,toZ:-57,time:16.55},
       {name:'Lookout at dusk',x:-17,z:-63,lift:3.1,toX:-44,toZ:-96,time:18.15},
-      {name:'Pale alpine field',x:-755,z:-943,lift:14,toX:-897,toZ:-1100,time:12},
+      {name:'Pale alpine field',x:-960,z:-1140,lift:22,toX:-883,toZ:-1155,time:12},
     ]
     for(const frame of frames)compositions.add({open:()=>{
       if(rig.mode!=='photo')photoReturn=rig.mode

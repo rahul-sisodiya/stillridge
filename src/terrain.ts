@@ -16,6 +16,9 @@ export function random(seed: number) {
   }
 }
 const noise = createNoise2D(random(SEED))
+function placementHeight(x:number,z:number){
+  return T.MathUtils.clamp(.5+noise(x*.73,z*.81)*.65,0,1)
+}
 export const surfaces = {
   grass: {color: 0x82924e, grip: 1.91, roll: .91},
   dirt: {color: 0xb69a72, grip: 1.93, roll: .76},
@@ -28,6 +31,9 @@ export const surfaces = {
 }
 export type Surface = keyof typeof surfaces
 export function trail(z: number) { return 26 * Math.sin(z / 105) + 14 * Math.sin(z / 49) }
+function trailheadMeadow(x:number,z:number){
+  return 1-T.MathUtils.smoothstep(Math.hypot((x-trail(z))*.95,(z+55)*.37),34,112)
+}
 export function height(x: number, z: number) {
   const wx = x + 130 * noise(x/480,z/480)
   const wz = z + 130 * noise(z/560,x/560)
@@ -38,14 +44,26 @@ export function height(x: number, z: number) {
   const local = 15 * noise(x/170,z/170) + 4 * noise(x/49,z/49) + 1.1 * noise(x/13,z/13)
   const valley = Math.min(1, Math.abs(x-trail(z))/130)
   const opening = Math.min(1,Math.hypot(x,z)/530)
-  const basin = Math.max(0, 1-Math.hypot((x-290)/130,(z+310)/210)) * 25
+  const shoreBend=noise(x/77+4,z/95-3)
+  const lakeDistance=Math.hypot((x-290+shoreBend*15)/136,(z+310+shoreBend*22)/210)
+  const basin=(1-T.MathUtils.smoothstep(lakeDistance,.18,1.08))*23
   const river = Math.exp(-(((x-308-52*Math.sin(z/274))/19)**2))
-  const landscape = 12 + local*(.44+.56*valley) + mountain*(.08+.92*opening) + 26*broad*opening - basin - river*20
-  // A graded trailhead gives the player room to start, brake, and enter the valley.
+  const highland=T.MathUtils.smoothstep(mountain,26,75)*opening
+  const gulch=1-T.MathUtils.smoothstep(Math.abs(noise(wx/136+5,wz/196-9)),.06,.31)
+  const ridgeRelief=highland*(8*noise(wx/89,wz/128)-9*gulch)
+  const landscape = 12 + local*(.44+.56*valley) + mountain*(.08+.92*opening) + 26*broad*opening + ridgeRelief - basin - river*20
+  // Keep a broad meadow floor along the opening drive so the lookout and
+  // the slopes behind it stay visible from the trail.
+  const bridgeDistance=Math.hypot(x-T.MathUtils.clamp(x,juniperBridge.west,juniperBridge.east),z-juniperBridge.z)
+  const quarry=quarryBlend(x,z)
+  const meadow=trailheadMeadow(x,z)*T.MathUtils.smoothstep(bridgeDistance,12,33)*(1-quarry)
+  const lookoutRise=Math.exp(-(((x+60)/23)**2+((z+98)/32)**2))*12
+  const meadowFloor=16+z*.023+3.8*Math.sin((x-trail(z))/46)+local*.19+lookoutRise
+  const openingValley=T.MathUtils.lerp(landscape,meadowFloor,meadow*.94)
   const trailhead = T.MathUtils.smoothstep(Math.hypot(x*1.28,(z-8)*.69),10,59)
-  const graded = T.MathUtils.lerp(16 + z*.019,landscape,trailhead)
-    + quarryBlend(x,z)*(Math.sin(x*.27+z*.32)*.48+Math.sin(z*.62-x*.11)*.26)
-  return graded >= WATER ? graded : WATER - 1.2 * (1 - Math.exp((graded - WATER) / 1.2))
+  const graded = T.MathUtils.lerp(16 + z*.019,openingValley,trailhead)
+    + quarry*(Math.sin(x*.27+z*.32)*.48+Math.sin(z*.62-x*.11)*.26)
+  return graded >= WATER ? graded : WATER - 1.2 * (1 - Math.exp((graded - WATER) / 4.5))
 }
 export const WATER = 6.4
 export function surfaceAt(x:number,z:number): Exclude<Surface,'wood'> {
@@ -75,7 +93,7 @@ export function drivingSurfaceAt(x:number,y:number,z:number):Surface{
 }
 type Chunk = {group:T.Group, lod:number, edges:string, body?:R.RigidBody}
 const lodForDistance=(d:number)=>d<=1?0:d<=3?1:d<=7?2:3
-const resolution=[32,16,8,4]
+const resolution=[32,16,8,8]
 const edgeOffsets=[[-1,0],[1,0],[0,-1],[0,1]]
 const trunk = new T.CylinderGeometry(.12,.29,1,8)
 const bough = new T.CylinderGeometry(.037,.114,1,6)
@@ -101,17 +119,18 @@ const evergreen=[0x3c674c,0x45775a,0x628566]
 const broadleafGreen=[0x567e37,0x658a3d,0x80974b]
 const aspen=[0x9f7531,0xc49a49,0xd4b45d]
 const meadowTints=[0xb8832f,0xe0a23c,0xf2c265,0xc79747,0xd9822b,0xc3a059]
+const meadowGreen=new T.Color(0x86974f)
 const conifer=new T.BufferGeometry()
 const needles:number[]=[]
 const needleColors:number[]=[]
 for(let tier=0;tier<7;tier++){
-  const y=.21+tier*.101,r=.23*(1-tier*.125),count=12
-  const tip=[0,y+.19,0]
+  const y=.21+tier*.101,r=.23*(1-tier*.125),count=16
+  const tip=[.018*Math.sin(tier*.8),y+.16,.013*Math.cos(tier)]
   for(let i=0;i<count;i++){
     const point=(k:number)=>{
       const a=k/count*Math.PI*2+tier*.61
-      const span=r*(k%2===0?1:.67)*(1+Math.sin(k*3.6+tier)*.08)
-      return [Math.cos(a)*span,y+(k%2===0?-.026:.031),Math.sin(a)*span]
+      const span=r*(k%2===0?1:.70)*(1+Math.sin(k*3.6+tier)*.17)
+      return [Math.cos(a)*span,y+(k%2===0?-.035:.021)+.017*Math.sin(a*3+tier),Math.sin(a)*span]
     }
     needles.push(...tip,...point(i+1),...point(i))
     const light=.69+tier*.04
@@ -256,12 +275,14 @@ export class Terrain {
       const grade=(Math.abs(dx)+Math.abs(dz))/sample
       const biome=noise(x/1100+1,z/1100-3)
       const sand=T.MathUtils.smoothstep(biome,.33,.52)
-      const coat=T.MathUtils.smoothstep(h+noise(x*.043,z*.043)*6,103,119)
+      const lee=noise(x*.018+7,z*.027-6)
+      const coat=T.MathUtils.smoothstep(h+lee*16+noise(x*.043,z*.043)*4,100,120)
       const quarry=quarryBlend(x,z)
       const cliffs=Math.max(T.MathUtils.smoothstep(h,55,72),T.MathUtils.smoothstep(grade,2.4,5.4),
         quarry*T.MathUtils.smoothstep(noise(x*.10,z*.13),-.30,.48))
-      const snow=coat*(1-.51*T.MathUtils.smoothstep(grade,4,8))
-      const shore=1-T.MathUtils.smoothstep(h,WATER+.18,WATER+1.8)
+      const snow=coat*(1-.66*T.MathUtils.smoothstep(grade,3,7))
+      const shore=1-T.MathUtils.smoothstep(h,WATER+.12,WATER+1.45+lee*.65)
+      const dry=T.MathUtils.smoothstep(noise(x*.021,z*.031),-.42,.28)
       const color=swatches.grass.clone()
         .lerp(swatches.sand,sand)
         .lerp(swatches.stone,cliffs)
@@ -272,8 +293,8 @@ export class Terrain {
       pos.push(i*step,data[i*(n+1)+j],j*step)
       normals.push(normal.x,normal.y,normal.z)
       colors.push(color.r,color.g,color.b)
-      biomes.push((1-sand)*(1-cliffs)*(1-shore),sand*(1-cliffs)*(1-shore),snow*(1-shore))
-      road.push(T.MathUtils.clamp(spurEdge(x,z),-6,6),quarry)
+      biomes.push((1-sand)*(1-cliffs)*(1-shore),sand*(1-cliffs)*(1-shore),snow*(1-shore),dry)
+      road.push(T.MathUtils.clamp(spurEdge(x,z),-6,6),quarry,cliffs*(1-snow)*(1-shore))
     }
     const emit=(a:number,b:number,c:number)=>{
       triangles.push(a,b,c)
@@ -293,8 +314,8 @@ export class Terrain {
     geo.setAttribute('position',new T.Float32BufferAttribute(pos,3))
     geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
     geo.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-    geo.setAttribute('surfaceBlend',new T.Float32BufferAttribute(biomes,3))
-    geo.setAttribute('spurDistance',new T.Float32BufferAttribute(road,2))
+    geo.setAttribute('surfaceBlend',new T.Float32BufferAttribute(biomes,4))
+    geo.setAttribute('spurDistance',new T.Float32BufferAttribute(road,3))
     const mesh=new T.Mesh(geo,ground)
     mesh.receiveShadow=lod===0
     group.add(mesh)
@@ -311,6 +332,7 @@ export class Terrain {
     }
     if(lod===3)return {group,lod,edges:edges.join()}
     const rand=random(SEED+cx*45007+cz*35617)
+    const placement=random(SEED+cx*27059+cz*51329)
     const scatteredCount=[44,26,12][lod]
     const count=[77,58,39][lod]
     const crownCount=[9,5,2][lod]
@@ -333,15 +355,20 @@ export class Terrain {
     const direction=new T.Vector3()
     const tip=new T.Vector3()
     for(let i=0;i<count;i++){
-      const x=rand()*SIZE,z=rand()*SIZE, u=rand(), s=surfaceAt(x+ox,z+oz), y=height(x+ox,z+oz)
+      const x=placement()*SIZE,z=placement()*SIZE,u=placement()
+      const wx=x+ox,wz=z+oz,s=surfaceAt(wx,wz),y=height(wx,wz)
       const extra=i>=scatteredCount
-      const grove=noise((x+ox)/36+2,(z+oz)/36-7)
-      if(s==='grass' && u<.7 && noise((x+ox)/67,(z+oz)/67)>-.43&&(!extra||grove>.19)){
-        const h=4+rand()*6
+      const grove=.67*noise(wx/72+2,wz/72-7)+.33*noise(wx/24-5,wz/36+2)
+      const canopy=T.MathUtils.smoothstep(grove,-.22,.29)
+      const meadow=trailheadMeadow(wx,wz)
+      const clearing=T.MathUtils.smoothstep(meadow,.56,.96)
+      const treeChance=(.12+.83*canopy)*(1-clearing*.86)
+      if(s==='grass' && u<treeChance && (!extra||canopy>.58)){
+        const h=3.5+placementHeight(wx,wz)*7.5
         const base=groundHeight(x,z)
-        const family=noise((x+ox)/67+3,(z+oz)/67)
-        if(family<.54){
-          const gold=family>.14
+        const family=noise(wx/104+3,wz/91)-T.MathUtils.smoothstep(y,20,61)*.42
+        if(family<.21){
+          const gold=family>-.015
           const size=h*(.89+u*.47)
           trees.setColorAt(trees.count,color.setHex(gold?0x796047:0x524e43))
           stamp(trees,x,base+size*.40,z,.63,size*.80,.63,u*7)
@@ -420,7 +447,8 @@ export class Terrain {
         if(surface!=='grass'&&surface!=='mud')return
         const y=groundHeight(x,z)
         if(y<WATER-.03)return
-        color.setHex(meadowTints[shade%meadowTints.length]).multiplyScalar(.85+scatter()*.29)
+        const green=1-T.MathUtils.smoothstep(noise(wx*.021,wz*.031),-.42,.28)
+        color.setHex(meadowTints[shade%meadowTints.length]).lerp(meadowGreen,green*.72).multiplyScalar(.85+scatter()*.29)
         blades.setColorAt(blades.count,color)
         stamp(blades,x,y-.035,z,scale*1.38,scale,scale*1.38,scatter()*Math.PI*2)
         if(surface==='grass'&&flowers.count<240&&scatter()<.17){
@@ -463,8 +491,12 @@ export class Terrain {
           if(y<WATER+.16||(surface!=='grass'&&surface!=='mud'))continue
           const drift=noise(wx*.077,wz*.077)
           if(drift<-.44)continue
-          const size=.53+scatter()**1.7*.80+drift*.28
-          patch.setColorAt(patch.count,color.setHex(meadowTints[Math.floor(scatter()*meadowTints.length)]))
+          const meadow=trailheadMeadow(wx,wz)
+          const sweep=T.MathUtils.smoothstep(noise(wx*.046,wz*.019),-.22,.47)
+          const size=.53+scatter()**1.7*.80+drift*.28+meadow*sweep*.48
+          const green=1-T.MathUtils.smoothstep(noise(wx*.021,wz*.031),-.42,.28)
+          color.setHex(meadowTints[Math.floor(scatter()*meadowTints.length)]).lerp(meadowGreen,green*.72)
+          patch.setColorAt(patch.count,color)
           stamp(patch,x,y-.055,z,1.55+scatter()*.58,size,1.55+scatter()*.58,scatter()*6.28)
         }
         if(!patch.count){patch.dispose();continue}
