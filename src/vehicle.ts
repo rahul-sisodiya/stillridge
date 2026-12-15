@@ -62,7 +62,7 @@ const tuneDefaults={
   travel:.32,compression:3.8,damping:4.7,maxForce:14500,antiRoll:2600,
   steering:.53,steerResponse:4.5,steerReturn:6.5,steerSpeed:33,hillHold:21,hillRelease:.58,gripRecovery:12,tractionLimit:.76,
   throttleRise:6.5,throttleFall:8,brakeResponse:9,brake:34,handbrake:72,engineBrake:2.1,
-  traction:1,rollDrag:1,power:1,lowRatio:2.72,climbTorque:.28,topSpeed:108,lowSpeed:40,reverseSpeed:24,
+  traction:1,rollDrag:1,power:1.48,speedTorque:.4,lowRatio:3.45,climbTorque:.9,climbGrip:2.4,topSpeed:60,lowSpeed:52,reverseSpeed:24,
   upshift:4150,downshift:1650,shiftSeconds:.15,waterDrag:.84,massScale:1,centerOfMass:-.26,
   linearDamping:.065,angularDamping:.36,recoveryCooldown:.7,
 }
@@ -105,6 +105,7 @@ export class Vehicle {
   private offset=new T.Vector3()
   private pointVelocity=new T.Vector3()
   private axle=new T.Vector3()
+  private pitchAxis=new T.Vector3()
   private wheelGrip=new Float32Array(4)
   private wheelDrag=new Float32Array(4)
   private wheelCapacity=new Float32Array(4)
@@ -316,15 +317,23 @@ export class Vehicle {
     else this.holdTime=Math.max(0,this.holdTime-dt)
     this.hillAssist=0
     const opposingSpeed=-requestedDirection*speed
-    this.directionBraking=requestedDirection!==0&&opposingSpeed>(this.directionBraking?.17:1.05)
-    const needsBrake=this.directionBraking
-    if(requestedDirection!==0 && (needsBrake||requestedDirection!==this.driveDirection)){
+    const changingDirection=requestedDirection!==this.driveDirection
+    const reversingDrive=this.driveDirection===-requestedDirection
+    // Brake for a deliberate direction change. If gravity rolls the car
+    // downhill against the selected gear, keep applying uphill torque.
+    const needsBrake=requestedDirection!==0&&(
+      this.directionBraking&&!changingDirection
+        ?opposingSpeed>.17
+        :opposingSpeed>1.05&&(reversingDrive||!climbing)
+    )
+    this.directionBraking=needsBrake
+    if(requestedDirection!==0&&changingDirection){
       this.throttle=0
       this.gearIndex=0
       this.shift=0
     }
-    if(requestedDirection!==0&&!needsBrake)this.driveDirection=requestedDirection
-    else if(kmh<.9||needsBrake)this.driveDirection=0
+    if(requestedDirection!==0)this.driveDirection=requestedDirection
+    else if(kmh<.9)this.driveDirection=0
     const request=needsBrake?0:Math.abs(pedal)
     const throttleRate=request>this.throttle?tune.throttleRise:tune.throttleFall
     this.throttle=damp(this.throttle,request,throttleRate,dt)
@@ -332,7 +341,8 @@ export class Vehicle {
     this.parking=damp(this.parking,Number(input.brake),tune.brakeResponse*1.5,dt)
     this.load=this.throttle
     const reverse=this.driveDirection<0
-    const climbLoad=climbing?T.MathUtils.smoothstep(Math.abs(grade),.10,.50):0
+    const climbLoad=climbing&&this.chassisUp.y>.35?T.MathUtils.smoothstep(Math.abs(grade),.10,.65):0
+    const uphillGrip=1+(tune.climbGrip-1)*climbLoad*(1-T.MathUtils.smoothstep(kmh,22,45))
     const rig=rigs[this.setup.rig]
     const final=rig.gearing*this.setup.gearing*(this.low?tune.lowRatio:1)
     const rpmPerKmh=60/(3.6*2*Math.PI*wheelRadius)
@@ -352,20 +362,31 @@ export class Vehicle {
     this.brakeLens.emissiveIntensity=this.parking>.18||this.service>.12?2.85:.39
     this.reverseLens.emissiveIntensity=this.gear==='R'?1.25:0
     const engineCurve=.76+.24*Math.sin(clamp((this.rpm-580)/4500,0,1)*Math.PI)
-    const torque=rig.torque*engineCurve*tune.power*(1+tune.climbTorque*climbLoad*(1-T.MathUtils.smoothstep(kmh,8,42)))
+    const highRangeBoost=requestedDirection>0&&!this.low?tune.speedTorque*T.MathUtils.smoothstep(kmh,12,65):0
+    const climbBoost=tune.climbTorque*climbLoad*(1-T.MathUtils.smoothstep(kmh,8,42))
+    const torque=rig.torque*engineCurve*tune.power*(1+climbBoost+highRangeBoost)
     const gearingLimit=reverse?tune.reverseSpeed:this.low?tune.lowSpeed:tune.topSpeed
     const limit=this.surface==='water'?Math.min(28,gearingLimit):gearingLimit
     const shiftCut=this.shift>0?T.MathUtils.lerp(.38,.68,climbLoad):1
-    const force=needsBrake||!requestedDirection?0:requestedDirection*this.throttle*torque*ratio*final*.74/wheelRadius*shiftCut*clamp((limit-kmh)/8,0,1)
+    const drivenKmh=Math.max(0,requestedDirection*speed*3.6)
+    const speedTaper=reverse||this.low||this.surface==='water'?8:2
+    const force=needsBrake||!requestedDirection?0:requestedDirection*this.throttle*torque*ratio*final*.74/wheelRadius*shiftCut*clamp((limit-drivenKmh)/speedTaper,0,1)
     const assist=this.setup.assist?1/(1+this.speed/tune.steerSpeed):1
     const targetSteer=-input.steer*tune.steering*assist
     this.steer=damp(this.steer,targetSteer,Math.abs(input.steer)>.01?tune.steerResponse:tune.steerReturn,dt)
 
     const nominalLoad=this.body.mass()*9.81/4
+    let liftSum=0
+    let uphillContacts=0
     this.lateralSlip=0
     for(let i=0;i<4;i++){
       const front=i%2===0
       const hit=controller.wheelIsInContact(i)?controller.wheelContactPoint(i):null
+      const normal=hit&&controller.wheelContactNormal(i)
+      if(normal&&climbLoad>0){
+        liftSum+=requestedDirection*this.direction.dot(normal)
+        uphillContacts++
+      }
       this.offset.copy(this.anchors[i]).applyQuaternion(this.previousRotation).add(this.previousPosition)
       const contact=hit??this.offset
       const surface=drivingSurfaceAt(contact.x,contact.y,contact.z), material=this.surfaces[surface]
@@ -384,12 +405,12 @@ export class Vehicle {
       this.wheelGrip[i]=hit?load*coefficient:0
       this.wheelEngagement[i]=hit?damp(this.wheelEngagement[i],1,tune.gripRecovery,dt):0
       // Cap the load used for drive allocation so a landing impulse does not become extra traction.
-      const capacity=Math.min(load,nominalLoad*1.65)*coefficient*tune.tractionLimit
+      const capacity=Math.min(load,nominalLoad*1.65)*coefficient*tune.tractionLimit*uphillGrip
       this.wheelCapacity[i]=hit?damp(this.wheelCapacity[i],capacity,capacity>this.wheelCapacity[i]?tune.gripRecovery:22,dt):0
       controller.setWheelSteering(i,front?this.steer:0)
       const driven=this.setup.drive==='4WD'||this.setup.drive===(front?'FWD':'RWD')
       const powerSlip=driven?clamp(Math.abs(force)/6800,0,1):0
-      controller.setWheelFrictionSlip(i,coefficient)
+      controller.setWheelFrictionSlip(i,coefficient*uphillGrip)
       controller.setWheelSideFrictionStiffness(i,(1.04-slip*loose*.29)*(1-rearLock*.71)*(1-powerSlip*loose*.25))
       this.wheelDrag[i]=material.roll*tune.rollDrag
       const coast=(1-this.load)*tune.engineBrake*(this.low?1.55:1)
@@ -414,7 +435,10 @@ export class Vehicle {
     const frontBudget=this.driveCapacity[0]+this.driveCapacity[2]
     const rearBudget=this.driveCapacity[1]+this.driveCapacity[3]
     const totalBudget=frontBudget+rearBudget
-    const requestedForce=Math.abs(force)
+    // Ease off when the chassis pitches above the contact plane to keep
+    // short-wheelbase rigs from lifting their uphill wheels under power.
+    const noseLift=liftSum/Math.max(uphillContacts,1)
+    const requestedForce=Math.abs(force)*(1-T.MathUtils.smoothstep(noseLift,.035,.16))
     let deliveredForce=0
     for(let i=0;i<4;i++){
       const front=i%2===0
@@ -433,6 +457,13 @@ export class Vehicle {
     }
     this.driveGrip=requestedForce>50?clamp(deliveredForce/requestedForce,0,1):0
     controller.updateVehicle(dt, R.QueryFilterFlags.EXCLUDE_DYNAMIC)
+    if(uphillContacts>=2&&force!==0&&noseLift>.025){
+      // Correct excess pitch relative to the slope while the tires have support.
+      this.pitchAxis.crossVectors(this.direction,this.chassisUp).multiplyScalar(requestedDirection)
+      const liftRate=Math.max(0,this.pitchAxis.dot(this.body.angvel()))
+      const correction=Math.min(7,30*(noseLift-.025)+4*liftRate)*climbLoad
+      this.body.applyTorqueImpulse(this.pitchAxis.multiplyScalar(-correction*this.body.mass()*dt),true)
+    }
     if((holdingAtRest||this.holdTime>0)&&tune.hillHold>0&&!needsBrake){
       let grounded=0
       let support=0
